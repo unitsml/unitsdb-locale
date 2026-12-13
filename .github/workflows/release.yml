@@ -84,7 +84,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: npm publish dist/unitsdb-locale-*.tgz --provenance --access public
+      # npm's spec parser reads a bare "dist/x.tgz" as a GitHub
+      # user/repo shorthand; "./" is required for a file spec.
+      - run: npm publish ./dist/unitsdb-locale-*.tgz --provenance --access public
 
   publish-rubygems:
     if: vars.PUBLISH_REGISTRIES == 'true'
@@ -108,10 +110,17 @@ jobs:
         run: |
           id_token=$(curl -sSf "$ACTIONS_ID_TOKEN_REQUEST_URL" \
             -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r '.value')
-          key=$(curl -sSf -X POST https://rubygems.org/api/v1/oidc/trusted_publisher/exchange_token \
+          response=$(curl -sS -w '\n%{http_code}' -X POST https://rubygems.org/api/v1/oidc/trusted_publisher/exchange_token \
             -H "Content-Type: application/json" \
-            -d "$(jq -n --arg jwt "$id_token" '{jwt: $jwt}')" | jq -r '.rubygems_api_key')
-          test -n "$key" && test "$key" != "null"
+            -d "$(jq -n --arg jwt "$id_token" '{jwt: $jwt}')")
+          status=${response##*$'\n'}
+          body=${response%$'\n'*}
+          if [ "$status" != "201" ]; then
+            echo "RubyGems exchange failed (HTTP $status) — check the gem's trusted publisher on rubygems.org (owner/repo/workflow/environment):"
+            echo "$body"
+            exit 1
+          fi
+          key=$(jq -r '.rubygems_api_key' <<<"$body")
           mkdir -p ~/.gem
           printf -- "---\n:rubygems_api_key: %s\n" "$key" > ~/.gem/credentials
           chmod 0600 ~/.gem/credentials
