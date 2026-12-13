@@ -1,8 +1,8 @@
 name: release
 
 # A version tag builds every runtime and publishes a GitHub Release with
-# the gem, npm tarball, Python distribution and crate attached. Registry
-# publication is a maintainer action with the registry credentials.
+# the gem, npm tarball, Python distribution and crate attached, then
+# publishes to the registries through trusted publishing.
 on:
   push:
     tags: ["v*"]
@@ -41,7 +41,7 @@ jobs:
       - run: python3 -m pip install build pytest
       - run: PYTHONPATH=src python3 -m pytest tests -q
         working-directory: python
-      - run: python3 -m build --outdir ../dist
+      - run: python3 -m build --outdir ../dist/pypi
         working-directory: python
 
       - uses: dtolnay/rust-toolchain@stable
@@ -52,11 +52,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: unitsdb-locale
-          path: dist/*
+          path: dist
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: |
+            dist/*.gem
+            dist/*.tgz
+            dist/*.crate
+            dist/pypi/*
           generate_release_notes: true
 
   # Registry publication rides trusted publishing (OIDC from this repo):
@@ -64,7 +68,8 @@ jobs:
   # trusted publisher, npm trusted publisher — all: unitsml/unitsdb-locale,
   # workflow release.yml), then flip the repo variable PUBLISH_REGISTRIES
   # to true; every future tag then publishes without stored credentials.
-  publish:
+  # One job per registry, so a failure in one never masks another.
+  publish-npm:
     if: vars.PUBLISH_REGISTRIES == 'true'
     needs: release
     runs-on: ubuntu-latest
@@ -74,22 +79,57 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: units-locale
+          name: unitsdb-locale
           path: dist
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - run: npm publish dist/unitsdb-locale-*.tgz --provenance --access public
+
+  publish-rubygems:
+    if: vars.PUBLISH_REGISTRIES == 'true'
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unitsdb-locale
+          path: dist
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      # The exchange is the one rubygems/release-gem performs; that action
+      # runs `rake release`, which does not fit an already-built gem.
       - name: Exchange the Actions OIDC token for a RubyGems API key
+        shell: bash
         run: |
-          token=$(curl -s "$ACTIONS_ID_TOKEN_REQUEST_URL" -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r '.value')
-          key=$(curl -s -X POST https://rubygems.org/api/v1/oidc/exchange \
-            -H "Content-Type: application/json" -d "{\"oidc_token\": \"$token\"}" | jq -r '.api_key // .key // .')
+          id_token=$(curl -sSf "$ACTIONS_ID_TOKEN_REQUEST_URL" \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r '.value')
+          key=$(curl -sSf -X POST https://rubygems.org/api/v1/oidc/trusted_publisher/exchange_token \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg jwt "$id_token" '{jwt: $jwt}')" | jq -r '.rubygems_api_key')
+          test -n "$key" && test "$key" != "null"
           mkdir -p ~/.gem
           printf -- "---\n:rubygems_api_key: %s\n" "$key" > ~/.gem/credentials
           chmod 0600 ~/.gem/credentials
       - run: gem push dist/unitsdb-locale.gem
-      - run: npm publish dist/unitsdb-locale-*.tgz --provenance --access public
+
+  publish-pypi:
+    if: vars.PUBLISH_REGISTRIES == 'true'
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unitsdb-locale
+          path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist
+          packages-dir: dist/pypi
           skip-existing: true
