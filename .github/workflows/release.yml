@@ -103,27 +103,10 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.3"
-      # The exchange is the one rubygems/release-gem performs; that action
-      # runs `rake release`, which does not fit an already-built gem.
-      - name: Exchange the Actions OIDC token for a RubyGems API key
-        shell: bash
-        run: |
-          id_token=$(curl -sSf "$ACTIONS_ID_TOKEN_REQUEST_URL" \
-            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r '.value')
-          response=$(curl -sS -w '\n%{http_code}' -X POST https://rubygems.org/api/v1/oidc/trusted_publisher/exchange_token \
-            -H "Content-Type: application/json" \
-            -d "$(jq -n --arg jwt "$id_token" '{jwt: $jwt}')")
-          status=${response##*$'\n'}
-          body=${response%$'\n'*}
-          if [ "$status" != "201" ]; then
-            echo "RubyGems exchange failed (HTTP $status) — check the gem's trusted publisher on rubygems.org (owner/repo/workflow/environment):"
-            echo "$body"
-            exit 1
-          fi
-          key=$(jq -r '.rubygems_api_key' <<<"$body")
-          mkdir -p ~/.gem
-          printf -- "---\n:rubygems_api_key: %s\n" "$key" > ~/.gem/credentials
-          chmod 0600 ~/.gem/credentials
+      # The official credential action (pinned as rubygems/release-gem pins
+      # it): it requests the id-token with audience=rubygems.org, performs
+      # the trusted-publisher exchange and exports GEM_HOST_API_KEY.
+      - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
       - run: gem push dist/unitsdb-locale.gem
 
   publish-pypi:
