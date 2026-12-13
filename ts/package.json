@@ -4,6 +4,10 @@
   "description": "Units localization model: localized forms, composition, fallback",
   "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/unitsml/unitsdb-locale.git"
+  },
   "files": [
     "dist",
     "conformance"
