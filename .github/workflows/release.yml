@@ -72,11 +72,24 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: units-locale
+          path: dist
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - uses: rubygems/configure-trusted-publisher@v1
+      - name: Exchange the Actions OIDC token for a RubyGems API key
+        env:
+          ID_TOKEN_URL: ${{ ACTIONS_ID_TOKEN_REQUEST_URL }}
+          ID_TOKEN_TOKEN: ${{ ACTIONS_ID_TOKEN_REQUEST_TOKEN }}
+        run: |
+          token=$(curl -s "$ID_TOKEN_URL" -H "Authorization: Bearer $ID_TOKEN_TOKEN" | jq -r '.value')
+          key=$(curl -s -X POST https://rubygems.org/api/v1/oidc/exchange \
+            -H "Content-Type: application/json" -d "{\"oidc_token\": \"$token\"}" | jq -r '.api_key // .key // .')
+          mkdir -p ~/.gem
+          printf -- "---\n:rubygems_api_key: %s\n" "$key" > ~/.gem/credentials
+          chmod 0600 ~/.gem/credentials
       - run: gem push dist/unitsdb-locale.gem
       - run: npm publish dist/unitsdb-locale-*.tgz --provenance --access public
       - uses: pypa/gh-action-pypi-publish@release/v1
