@@ -93,8 +93,8 @@ def test_missing_vectors(formatter, corpus):
 
 
 def test_missing_subject_in_message(formatter):
-    with pytest.raises(MissingForm, match="no localized form for u:parsec"):
-        formatter.display_name(Identity(unit="u:parsec"), "en")
+    with pytest.raises(MissingForm, match="no localized form for u:kayser"):
+        formatter.display_name(Identity(unit="u:kayser"), "en")
 
 
 def test_provider_supplies_data_only(corpus):
