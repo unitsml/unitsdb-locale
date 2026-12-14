@@ -97,6 +97,10 @@ impl std::fmt::Display for MissingForm {
 impl std::error::Error for MissingForm {}
 
 /// The field a lookup needs: a number pattern or a bare display label.
+fn form_key(identity: &Identity, locale: &str, width: &str) -> String {
+    format!("{}|{}|{}", identity.key(), locale, width)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Value,
@@ -105,19 +109,33 @@ pub enum Field {
 
 pub struct Corpus {
     data: Value,
+    /// Forms by identity key, locale and width: a scan over the whole
+    /// corpus is quadratic once the corpus covers every locale.
+    by_key: HashMap<String, Vec<usize>>,
 }
 
 impl Corpus {
     pub fn bundled() -> Self {
-        Self {
-            data: serde_json::from_str(CORPUS).expect("bundled corpus"),
-        }
+        Self::from_value(serde_json::from_str(CORPUS).expect("bundled corpus"))
     }
 
     pub fn from_str(text: &str) -> Self {
-        Self {
-            data: serde_json::from_str(text).expect("corpus"),
+        Self::from_value(serde_json::from_str(text).expect("corpus"))
+    }
+
+    fn from_value(data: Value) -> Self {
+        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        if let Some(forms) = data["forms"].as_array() {
+            for (index, form) in forms.iter().enumerate() {
+                let key = form_key(
+                    &Identity::from_value(&form["identity"]),
+                    form["locale"].as_str().unwrap_or(""),
+                    form["width"].as_str().unwrap_or(""),
+                );
+                by_key.entry(key).or_default().push(index);
+            }
         }
+        Self { data, by_key }
     }
 
     fn forms(&self) -> &[Value] {
@@ -162,11 +180,11 @@ impl Corpus {
         features: &[(&str, &str)],
         field: Field,
     ) -> Option<&Value> {
-        self.forms().iter().find(|form| {
-            Identity::from_value(&form["identity"]) == *identity
-                && form["locale"].as_str() == Some(locale)
-                && form["width"].as_str() == Some(width)
-                && features.iter().all(|(key, value)| {
+        let key = form_key(identity, locale, width);
+        let indexes = self.by_key.get(&key)?;
+        let forms = self.forms();
+        indexes.iter().map(|&index| &forms[index]).find(|form| {
+            features.iter().all(|(key, value)| {
                     form["features"][*key]
                         .as_str()
                         .map_or(false, |found| found == *value)

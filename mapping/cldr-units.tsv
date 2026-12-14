@@ -144,7 +144,7 @@ pressure-hectopascal	pressure	hectopascals	expression	hecto+pascal	prefix/power
 pressure-kilopascal	pressure	kilopascals	expression	kilo+pascal	prefix/power
 pressure-megapascal	pressure	megapascals	expression	mega+pascal	prefix/power
 speed-kilometer-per-hour	speed	kilometers per hour	expression	kilo+meter / hour	prefix/power
-speed-meter-per-second	speed	meters per second	expression	meter / second	direct/composed
+speed-meter-per-second	speed	meters per second	expression	meter_per_second	direct/composed
 speed-mile-per-hour	speed	miles per hour	expression	mile / hour	direct/composed
 speed-knot	speed	knots	alias	u:knot	
 speed-beaufort	speed	Beaufort	decision		ordinal scale, not a ratio unit

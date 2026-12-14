@@ -96,7 +96,7 @@ RSpec.describe UnitsdbLocale::Formatter do
   it "matches wildcard features and reports the missing subject" do
     kilometer = UnitsdbLocale::Identity.new(unit: "u:meter", prefix: "p:kilo")
     expect(formatter.display_name(kilometer, locale: "en")).to eq("kilometers")
-    expect { formatter.display_name(UnitsdbLocale::Identity.new(unit: "u:parsec"), locale: "en") }
-      .to raise_error(UnitsdbLocale::MissingForm, /no localized form for u:parsec/)
+    expect { formatter.display_name(UnitsdbLocale::Identity.new(unit: "u:kayser"), locale: "en") }
+      .to raise_error(UnitsdbLocale::MissingForm, /no localized form for u:kayser/)
   end
 end

@@ -74,10 +74,10 @@ test("raises MissingForm for every missing vector", () => {
 });
 
 test("reports the missing subject in the error", () => {
-  const identity: Identity = { unit: "u:parsec" };
+  const identity: Identity = { unit: "u:kayser" };
   assert.throws(() => formatter.displayName(identity, "en"),
                 (error: unknown) => error instanceof MissingForm &&
-                  /no localized form for u:parsec/.test(error.message));
+                  /no localized form for u:kayser/.test(error.message));
 });
 
 test("the provider supplies data only", () => {
