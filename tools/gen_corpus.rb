@@ -8,40 +8,81 @@
 # the same pinned sources and requires a byte-identical conformance/.
 require "digest"
 require "json"
+require "set"
 require "yaml"
 
 CLDR_DIR = ENV.fetch("CLDR_DIR", "../rhoella-cldr/data/units")
 UNITSDB_DIR = ENV.fetch("UNITSDB_DIR", "../unitsdb")
 
 SCHEMA_VERSION = "1.1.0"
-CORPUS_VERSION = "2026.12.1"
+CORPUS_VERSION = "2026.12.2"
 CLDR_RELEASE = JSON.parse(File.read(File.expand_path("../manifest.json", CLDR_DIR)))["cldr_release"]
 
-LOCALES = %w[en fr fr-CA ru ar ja zh af].freeze
+# Every locale the pinned CLDR bake resolves.
+LOCALES = Dir[File.join(CLDR_DIR, "*.json")]
+         .map { |path| File.basename(path, ".json") }
+         .reject { |name| name == "manifest" }.sort.freeze
 WIDTHS = %w[long short narrow].freeze
 CATEGORIES = %w[zero one two few many other].freeze
 NUMBERS = { "zero" => "0", "one" => "1", "two" => "2", "few" => "3", "many" => "5", "other" => "2" }.freeze
 
+MAPPING_TSV = File.expand_path("../mapping/cldr-units.tsv", __dir__)
+
+unitsdb_raw = YAML.load_file(File.join(UNITSDB_DIR, "units.yaml"))
+unitsdb_units = unitsdb_raw["units"]
+unitsdb_prefixes = YAML.load_file(File.join(UNITSDB_DIR, "prefixes.yaml"))["prefixes"]
+
 # CLDR unit ids included in the conformance corpus and their UnitsDB
-# identities, taken from mapping/cldr-units.tsv. Only identities that
-# UnitsDB carries are included; the remaining rows keep their recorded
-# gap/review/decision/not-unit disposition.
-IDENTITIES = {
-  "angle-degree" => { "unit" => "u:arc_degree" },
-  "area-square-kilometer" => { "unit" => "u:meter", "prefix" => "p:kilo", "power" => 2 },
-  "area-square-meter" => { "unit" => "u:square_meter" },
-  "digital-kilobyte" => { "unit" => "u:byte", "prefix" => "p:kilo" },
-  "duration-hour" => { "unit" => "u:hour" },
-  "duration-minute" => { "unit" => "u:minute" },
-  "duration-second" => { "unit" => "u:second" },
-  "length-centimeter" => { "unit" => "u:meter", "prefix" => "p:centi" },
-  "length-kilometer" => { "unit" => "u:meter", "prefix" => "p:kilo" },
-  "length-meter" => { "unit" => "u:meter" },
-  "mass-kilogram" => { "unit" => "u:gram", "prefix" => "p:kilo" },
-  "speed-meter-per-second" => { "unit" => "u:meter_per_second" },
-  "temperature-celsius" => { "unit" => "u:degree_Celsius" },
-  "volume-liter" => { "unit" => "u:liter" }
-}.freeze
+# identities, derived from mapping/cldr-units.tsv: every alias row with a
+# `u:` identity, plus the expression rows that name a single unit —
+# `direct/composed` (a short name) and single-factor `prefix/power`
+# rows. Quotients are expressions of the composition layer, not
+# identities. Identities UnitsDB does not carry are dropped; the
+# remaining rows keep their recorded disposition.
+def identities_from_mapping(unitsdb_units, unitsdb_prefixes)
+  rows = File.readlines(MAPPING_TSV).map(&:chomp).reject(&:empty?).map { |line| line.split("\t") }
+  short_names = Set.new(unitsdb_units.map { |unit| unit["short"] })
+  prefix_names = Set.new(unitsdb_prefixes.map { |prefix| prefix["short"] })
+  identities = rows.each_with_object({}) do |row, found|
+    cldr_id, _category, _label, disposition, target, kind = row
+    identity =
+      case [disposition, kind]
+      when ["alias", nil]
+        next unless target.start_with?("u:")
+
+        { "unit" => target }
+      when ["expression", "direct/composed"]
+        candidate = "u:#{target}"
+        next unless short_names.include?(target)
+
+        { "unit" => candidate }
+      when ["expression", "prefix/power"]
+        next if target.include?("/")
+
+        match = target.match(/\A\(?(?<prefix>[a-z]+)\+(?<unit>[a-z_]+)\)?(?:\^(?<power>-?\d+))?\z/)
+        next unless match && prefix_names.include?(match[:prefix]) && short_names.include?(match[:unit])
+
+        {
+          "unit" => "u:#{match[:unit]}",
+          "prefix" => "p:#{match[:prefix]}",
+          "power" => match[:power] ? match[:power].to_i : nil
+        }.compact
+      end
+    found[cldr_id] = identity if identity
+  end
+  # Two CLDR ids may name one identity (kilocalorie and foodcalorie are
+  # both the thermochemical kilogram-calorie); a form slot holds one
+  # value, so the first row in mapping order keeps the identity.
+  seen = {}
+  identities.reject do |cldr_id, identity|
+    kept = seen.key?(identity)
+    puts "identity #{identity} : #{cldr_id} yields to #{seen[identity]}" if kept
+    seen[identity] ||= cldr_id
+    kept
+  end
+end
+
+IDENTITIES = identities_from_mapping(unitsdb_units, unitsdb_prefixes).freeze
 
 QUANTITIES = {
   "q:length" => "length",
@@ -104,17 +145,34 @@ def substitute(value, number, space)
   "#{number}#{space}#{value}"
 end
 
-def format_value(forms, locale_chain, compositions, identity, number, category, locale, width, symbol = nil)
+# The vectors' lookups resolve by the forms' compound key; a scan is
+# quadratic at corpus scale, so index the keys once.
+def forms_index(forms)
+  index = {}
+  forms.each do |form|
+    base = [identity_key(form["identity"]), form["locale"], form["width"]]
+    base << form.dig("features", "plural_category")
+    index[base + ["value"]] = form["value"] if form.key?("value")
+    index[base + ["display_name"]] = form["display_name"] if form.key?("display_name")
+  end
+  index
+end
+
+def form_display(index, locale_chain, identity, locale, width)
   chain(locale_chain, locale).each do |candidate|
-    form = forms.find do |f|
-      identity_key(f["identity"]) == identity_key(identity) &&
-        f["locale"] == candidate && f["width"] == width &&
-        f.dig("features", "plural_category") == category && f.key?("value")
-    end
-    next unless form
+    display = index[[identity_key(identity), candidate, width, nil, "display_name"]]
+    return display if display
+  end
+  nil
+end
+
+def format_value(index, locale_chain, compositions, identity, number, category, locale, width, symbol = nil)
+  chain(locale_chain, locale).each do |candidate|
+    value = index[[identity_key(identity), candidate, width, category, "value"]]
+    next unless value
     rule = compositions.find { |composition| composition["locale"] == candidate }
     space = rule ? rule["number_unit_space"] : " "
-    return substitute(form["value"], number, space)
+    return substitute(value, number, space)
   end
   return "#{number} #{symbol}" if symbol
   nil
@@ -184,6 +242,8 @@ forms.sort_by! do |form|
    form.key?("display_name") ? 0 : 1]
 end
 
+lookup = forms_index(forms)
+
 # --- composition -----------------------------------------------------------
 
 compositions = LOCALES.map do |locale|
@@ -198,6 +258,9 @@ compositions = LOCALES.map do |locale|
   }
 end
 
+# The bake serves each locale its own resolved data (inherited_from is the
+# locale itself), so a fallback is the recorded CLDR parent, not a
+# bake-derived one.
 locale_chain = {}
 LOCALES.each { |locale| locale_chain[locale] = [] }
 locale_chain.merge!(
@@ -212,7 +275,6 @@ locale_chain.merge!(
 
 # --- quantity forms --------------------------------------------------------
 
-unitsdb_units = YAML.load_file(File.join(UNITSDB_DIR, "units.yaml"))
 unitsdb_quantities = YAML.load_file(File.join(UNITSDB_DIR, "quantities.yaml"))["quantities"]
 quantity_forms = []
 QUANTITIES.each do |quantity_id, _label|
@@ -255,7 +317,7 @@ forms.each do |form|
   next unless form.key?("value")
   category = form.dig("features", "plural_category")
   number = NUMBERS.fetch(category)
-  expected = format_value(forms, locale_chain, compositions, form["identity"], number, category,
+  expected = format_value(lookup, locale_chain, compositions, form["identity"], number, category,
                           form["locale"], form["width"])
   vectors["format"] << {
     "identity" => form["identity"], "number" => number, "plural_category" => category,
@@ -299,20 +361,42 @@ end
 end
 
 kilometer = { "unit" => "u:meter", "prefix" => "p:kilo" }
-vectors["display_name"] << { "identity" => kilometer, "locale" => "fr-BE", "width" => "long",
-                             "expected" => "kilomètres" }
-vectors["fallback"] << { "identity" => kilometer, "number" => "2", "plural_category" => "other",
-                         "locale" => "fr-BE", "width" => "long", "expected" => "2 kilomètres" }
-vectors["display_name"] << { "identity" => kilometer, "locale" => "de", "width" => "long",
-                             "symbol" => "km", "expected" => "km" }
-vectors["fallback"] << { "identity" => kilometer, "number" => "5", "plural_category" => "other",
-                         "locale" => "de", "width" => "long", "symbol" => "km", "expected" => "5 km" }
-vectors["fallback"] << { "identity" => { "unit" => "u:meter", "prefix" => "p:kilo", "power" => 2 },
-                         "number" => "5", "plural_category" => "other", "locale" => "de",
-                         "width" => "long", "symbol" => "km²", "expected" => "5 km²" }
-vectors["missing"] << { "operation" => "display_name", "identity" => { "unit" => "u:parsec" },
+square_kilometer = { "unit" => "u:meter", "prefix" => "p:kilo", "power" => 2 }
+
+# The recorded fallback vectors take their expected values from the
+# forms, so a locale gaining coverage moves the vector instead of
+# silently disagreeing with it.
+[kilometer, square_kilometer].each do |identity|
+  vectors["display_name"] << {
+    "identity" => identity, "locale" => "fr-BE", "width" => "long",
+    "expected" => form_display(lookup, locale_chain, identity, "fr-BE", "long")
+  }
+end
+vectors["fallback"] << {
+  "identity" => kilometer, "number" => "2", "plural_category" => "other",
+  "locale" => "fr-BE", "width" => "long",
+  "expected" => format_value(lookup, locale_chain, compositions, kilometer,
+                             "2", "other", "fr-BE", "long")
+}
+
+# A locale without a kilometer form at all answers with the symbol: the
+# first locale (sorted) that lacks the form carries the fallback vectors.
+symbol_locale = LOCALES.find do |locale|
+  format_value(lookup, locale_chain, compositions, kilometer, "5", "other", locale, "long").nil?
+end
+if symbol_locale
+  vectors["display_name"] << { "identity" => kilometer, "locale" => symbol_locale,
+                               "width" => "long", "symbol" => "km", "expected" => "km" }
+  vectors["fallback"] << { "identity" => kilometer, "number" => "5", "plural_category" => "other",
+                           "locale" => symbol_locale, "width" => "long", "symbol" => "km",
+                           "expected" => "5 km" }
+  vectors["fallback"] << { "identity" => square_kilometer, "number" => "5",
+                           "plural_category" => "other", "locale" => symbol_locale,
+                           "width" => "long", "symbol" => "km²", "expected" => "5 km²" }
+end
+vectors["missing"] << { "operation" => "display_name", "identity" => { "unit" => "u:kayser" },
                         "locale" => "de", "width" => "long", "error" => "MissingForm" }
-vectors["missing"] << { "operation" => "format", "identity" => { "unit" => "u:parsec" },
+vectors["missing"] << { "operation" => "format", "identity" => { "unit" => "u:kayser" },
                         "number" => "5", "plural_category" => "other", "locale" => "de",
                         "width" => "long", "error" => "MissingForm" }
 vectors["quantity_name"] << { "quantity" => "q:length", "locale" => "fr-BE", "expected" => "longueur" }
@@ -324,20 +408,19 @@ vectors["missing"] << { "operation" => "quantity_name", "quantity" => "q:length"
 # Canonical JSON: fixed key order (insertion), compact empty collections,
 # two-space indentation. Independent of the Ruby JSON version so the
 # regeneration gate is byte-identical everywhere.
-def canonical_json(value, level = 0)
+# Canonical JSON: fixed key order (insertion), compact form. Independent
+# of the Ruby JSON version so the regeneration gate is byte-identical
+# everywhere; compact because the scaled corpus is six figures of forms.
+def canonical_json(value)
   case value
   when Hash
     return "{}" if value.empty?
 
-    "{\n" + value.map do |key, item|
-      "#{' ' * (level + 2)}#{JSON.generate(key)}: #{canonical_json(item, level + 2)}"
-    end.join(",\n") + "\n#{' ' * level}}"
+    "{" + value.map { |key, item| "#{JSON.generate(key)}:#{canonical_json(item)}" }.join(",") + "}"
   when Array
     return "[]" if value.empty?
 
-    "[\n" + value.map do |item|
-      "#{' ' * (level + 2)}#{canonical_json(item, level + 2)}"
-    end.join(",\n") + "\n#{' ' * level}]"
+    "[" + value.map { |item| canonical_json(item) }.join(",") + "]"
   else
     JSON.generate(value)
   end
@@ -362,7 +445,7 @@ manifest = {
   "sha256" => Digest::SHA256.hexdigest(json),
   "sources" => {
     "cldr" => { "package" => "rhoella-cldr", "release" => CLDR_RELEASE, "license" => "Unicode-3.0" },
-    "unitsdb" => { "package" => "unitsdb", "schema_version" => unitsdb_units["schema_version"] }
+    "unitsdb" => { "package" => "unitsdb", "schema_version" => unitsdb_raw["schema_version"] }
   },
   "counts" => {
     "forms" => forms.size,

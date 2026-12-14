@@ -151,6 +151,11 @@ class Corpus:
         }
         self.locale_chain = data["locale_chain"]
         self.vectors = data.get("vectors", {})
+        # Lookups resolve by identity, locale and width; a scan over the
+        # whole corpus is quadratic once the corpus covers every locale.
+        self._by_key: dict[tuple[str, str, str], list[Form]] = {}
+        for form in self.forms:
+            self._by_key.setdefault((form.identity.key, form.locale, form.width), []).append(form)
 
     @classmethod
     def load(cls, path: str | Path) -> "Corpus":
@@ -159,15 +164,12 @@ class Corpus:
     def form(self, identity: Identity, locale: str, width: str, features: Features | None = None,
              field: str | None = None) -> Form | None:
         requested = features or {}
+        bucket = self._by_key.get((identity.key, locale, width), [])
         return next(
             (
                 form
-                for form in self.forms
-                if form.identity == identity
-                and form.locale == locale
-                and form.width == width
-                and _features_match(form.features, requested)
-                and _field_present(form, field)
+                for form in bucket
+                if _features_match(form.features, requested) and _field_present(form, field)
             ),
             None,
         )

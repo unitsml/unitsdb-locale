@@ -52,6 +52,9 @@ module UnitsdbLocale
       end.to_h { |rule| [rule.locale, rule] }
       @locale_chain = data.fetch("locale_chain")
       @vectors = data["vectors"] || {}
+      # Lookups resolve by identity, locale and width; a scan over the
+      # whole corpus is quadratic once the corpus covers every locale.
+      @by_key = @forms.group_by { |form| [form.identity.key, form.locale, form.width] }
     end
 
     # `with:` selects a form that carries the field the caller needs
@@ -59,12 +62,8 @@ module UnitsdbLocale
     # the same features, so the lookup must not return the other one.
     def form(identity, locale:, width:, features: {}, with: nil)
       requested = features.transform_keys(&:to_s)
-      forms.find do |form|
-        form.identity == identity &&
-          form.locale == locale &&
-          form.width == width &&
-          features_match?(form.features, requested) &&
-          field_present?(form, with)
+      (@by_key[[identity.key, locale, width]] || []).find do |form|
+        features_match?(form.features, requested) && field_present?(form, with)
       end
     end
 
