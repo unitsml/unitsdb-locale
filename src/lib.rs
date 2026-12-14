@@ -185,14 +185,13 @@ impl Corpus {
         let forms = self.forms();
         indexes.iter().map(|&index| &forms[index]).find(|form| {
             features.iter().all(|(key, value)| {
-                    form["features"][*key]
-                        .as_str()
-                        .map_or(false, |found| found == *value)
-                })
-                && match field {
-                    Field::Value => form["value"].as_str().is_some(),
-                    Field::DisplayName => form["display_name"].as_str().is_some(),
-                }
+                form["features"][*key]
+                    .as_str()
+                    .map_or(false, |found| found == *value)
+            }) && match field {
+                Field::Value => form["value"].as_str().is_some(),
+                Field::DisplayName => form["display_name"].as_str().is_some(),
+            }
         })
     }
 
