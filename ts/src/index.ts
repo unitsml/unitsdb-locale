@@ -174,6 +174,12 @@ function fieldPresent(form: LocalizedForm, field?: Field): boolean {
   return true;
 }
 
+const LOOKUP_SEP = String.fromCharCode(0);
+
+function lookupKey(subject: string, locale: string, width: string): string {
+  return `${subject}${LOOKUP_SEP}${locale}${LOOKUP_SEP}${width}`;
+}
+
 export class Corpus {
   readonly schemaVersion: string;
   readonly corpusVersion: string;
@@ -182,6 +188,8 @@ export class Corpus {
   readonly vectors: Vectors;
   private readonly composition: Map<string, CompositionRules>;
   private readonly localeChain: Record<string, string[]>;
+  private readonly formsByIdentity: Map<string, LocalizedForm[]>;
+  private readonly formsByQuantity: Map<string, LocalizedQuantityForm[]>;
 
   constructor(data: CorpusData) {
     this.schemaVersion = data.schema_version;
@@ -191,6 +199,25 @@ export class Corpus {
     this.vectors = data.vectors;
     this.composition = new Map(data.composition.map((rule) => [rule.locale, rule]));
     this.localeChain = data.locale_chain;
+
+    // The corpus has ~256k forms and ~100k format vectors; a linear
+    // scan per lookup makes the vector replay take hours. Index by
+    // identity/quantity while preserving form order so the first matching
+    // form is the same one the linear scan returns.
+    this.formsByIdentity = new Map();
+    for (const form of this.forms) {
+      const key = lookupKey(identityKey(form.identity), form.locale, form.width);
+      const bucket = this.formsByIdentity.get(key);
+      if (bucket) bucket.push(form);
+      else this.formsByIdentity.set(key, [form]);
+    }
+    this.formsByQuantity = new Map();
+    for (const form of this.quantityForms) {
+      const key = lookupKey(form.quantity, form.locale, form.width);
+      const bucket = this.formsByQuantity.get(key);
+      if (bucket) bucket.push(form);
+      else this.formsByQuantity.set(key, [form]);
+    }
   }
 
   static load(path: string): Corpus {
@@ -199,8 +226,9 @@ export class Corpus {
 
   form(identity: Identity, locale: string, width: string, features: Features = {},
        field?: Field): LocalizedForm | undefined {
-    return this.forms.find((form) =>
-      sameIdentity(form.identity, identity) &&
+    const bucket = this.formsByIdentity.get(lookupKey(identityKey(identity), locale, width));
+    if (!bucket) return undefined;
+    return bucket.find((form) =>
       form.locale === locale &&
       form.width === width &&
       featuresMatch(form.features, features) &&
@@ -208,7 +236,9 @@ export class Corpus {
   }
 
   quantityForm(quantity: string, locale: string, width: string): LocalizedQuantityForm | undefined {
-    return this.quantityForms.find((form) =>
+    const bucket = this.formsByQuantity.get(lookupKey(quantity, locale, width));
+    if (!bucket) return undefined;
+    return bucket.find((form) =>
       form.quantity === quantity && form.locale === locale && form.width === width);
   }
 
