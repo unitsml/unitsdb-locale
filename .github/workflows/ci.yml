@@ -8,11 +8,22 @@ on:
 jobs:
   ruby:
     runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ruby: "3.4"
+            experimental: false
+          - ruby: "4.0"
+            experimental: false
+          - ruby: "4.1"
+            experimental: true
     steps:
       - uses: actions/checkout@v4
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.3"
+          ruby-version: ${{ matrix.ruby }}
       - run: bundle install --jobs 4 --retry 3
       - run: bundle exec rspec
       # The corpus is generated, never hand-edited: re-run the generator
