@@ -9,6 +9,10 @@ RSpec.describe "Ractor compatibility" do
     skip "Ractor is required" unless defined?(Ractor) && Ractor.respond_to?(:new)
   end
 
+  def ractor_value(ractor)
+    ractor.respond_to?(:value) ? ractor.value : ractor.take
+  end
+
   it "loads and formats in worker Ractors" do
     results = 4.times.map do |index|
       Ractor.new(corpus_dir, index) do |dir, position|
@@ -28,7 +32,7 @@ RSpec.describe "Ractor compatibility" do
       end
     end
 
-    expect(results.map(&:value)).to eq([
+    expect(results.map { |ractor| ractor_value(ractor) }).to eq([
       ["1 kilometers", "30.2 kilometers per second"],
       ["2 kilometers", "30.2 kilometers per second"],
       ["3 kilometers", "30.2 kilometers per second"],
@@ -51,7 +55,7 @@ RSpec.describe "Ractor compatibility" do
       end
     end
 
-    expect(results.map(&:value)).to eq([
+    expect(results.map { |ractor| ractor_value(ractor) }).to eq([
       ["kilometers", "length", 0],
       ["kilometers", "length", 1],
       ["kilometers", "length", 2],
