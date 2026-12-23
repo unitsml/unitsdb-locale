@@ -110,6 +110,15 @@ UnitsDB carries lexical names (`value` + `lang`): units en 555 entries / fr 62 /
 - Every unitsdb unit/prefix/quantity has a localization strategy: CLDR-mapped, en/fr/ja from unitsdb, symbol-only, or missing.
 - No duplicate identity with conflicting forms; semantic ambiguities are explicit decisions, never silent.
 
+## Ractor safety
+
+The gem keeps no module-level mutable state. A loaded `Corpus` is ordinary
+data and can be frozen with `Ractor.make_shareable` to share read-only across
+Ractors; `Formatter`, `Provider`, `Identity` and `Expression` objects are
+per-caller state and should be created inside the Ractor (or the caller's
+Context) that uses them, as unitsml-ruby's `Unitsml::Context` does. See
+`spec/ractor_spec.rb`.
+
 ## Licensing
 
 Code is MIT (`LICENSE`). The conformance corpus derives from CLDR data and carries the Unicode License v3 (`LICENSE-UNICODE`); that notice must accompany redistributed corpus data. UnitsDB-derived quantity names carry their own provenance in the corpus.
