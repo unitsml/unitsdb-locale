@@ -18,7 +18,7 @@ jobs:
           - ruby: "4.0"
             experimental: false
           - ruby: "4.1"
-            experimental: true
+            experimental: false
     steps:
       - uses: actions/checkout@v4
       - uses: ruby/setup-ruby@v1
