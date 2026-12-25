@@ -1,6 +1,6 @@
 {
   "name": "unitsdb-locale",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Units localization model: localized forms, composition, fallback",
   "license": "MIT",
   "type": "module",
