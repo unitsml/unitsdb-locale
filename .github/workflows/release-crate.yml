@@ -1,0 +1,42 @@
+name: release-crate
+
+# Manual crates.io publication for unitsdb-locale. The tag-triggered release
+# workflow builds the gem, npm tarball, Python distribution and crate; this
+# workflow publishes the crate on its own so the Rust dependents can pin it.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to crates.io (unticked: package and dry run only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-crate
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    name: Publish to crates.io
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+      - name: Package and dry run
+        run: cargo publish --dry-run --allow-dirty
+      - name: Publish
+        if: inputs.publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          [ -n "$CARGO_REGISTRY_TOKEN" ] \
+            || { echo "::error::the CARGO_REGISTRY_TOKEN secret is not set"; exit 1; }
+          cargo publish --allow-dirty
