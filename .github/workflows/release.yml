@@ -125,3 +125,21 @@ jobs:
         with:
           packages-dir: dist/pypi
           skip-existing: true
+
+  # crates.io does not use trusted publishing for this crate (it was
+  # created before trusted publishing was configured): the job reads the
+  # repository CARGO_REGISTRY_TOKEN secret set for the 0.1.6 release.
+  publish-crates:
+    if: vars.PUBLISH_REGISTRIES == 'true'
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          [ -n "$CARGO_REGISTRY_TOKEN" ] \
+            || { echo "::error::the CARGO_REGISTRY_TOKEN secret is not set"; exit 1; }
+          cargo publish
