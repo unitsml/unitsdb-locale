@@ -20,7 +20,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.3"
+          ruby-version: "4.1"
       - run: bundle install --jobs 4 --retry 3
       - run: bundle exec rspec
       - run: gem build unitsdb_locale.gemspec --output dist/unitsdb-locale.gem
@@ -102,7 +102,7 @@ jobs:
           path: dist
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.3"
+          ruby-version: "4.1"
       # The official credential action (pinned as rubygems/release-gem pins
       # it): it requests the id-token with audience=rubygems.org, performs
       # the trusted-publisher exchange and exports GEM_HOST_API_KEY.
